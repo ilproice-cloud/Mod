@@ -1,4 +1,4 @@
-name: Build RealmForge
+name: RealmForge
 
 on:
   push:
@@ -108,14 +108,24 @@ jobs:
         working-directory: ${{ steps.project.outputs.dir }}
         run: gradle build --no-daemon --stacktrace
 
-      - name: Show built jars
+      # Names the jar exactly like the mod: displayName from neoforge.mods.toml + mod_version from gradle.properties
+      - name: Name the jar after the mod
+        id: jarname
         working-directory: ${{ steps.project.outputs.dir }}
-        run: ls -la build/libs
+        shell: bash
+        run: |
+          mod=$(grep -m1 '^displayName' src/main/resources/META-INF/neoforge.mods.toml | sed -E 's/^[^"]*"([^"]*)".*/\1/')
+          ver=$(grep -m1 '^mod_version' gradle.properties | cut -d= -f2 | tr -d ' \r')
+          mod=${mod:-RealmForge}
+          mod=${mod// /-}
+          jar=$(ls build/libs/*.jar | grep -v -- '-sources.jar' | head -n 1)
+          mkdir -p dist
+          cp "$jar" "dist/${mod}-${ver}.jar"
+          echo "full=${mod}-${ver}" >> "$GITHUB_OUTPUT"
+          ls -la build/libs dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: realmforge-jar
-          path: |
-            ${{ steps.project.outputs.dir }}/build/libs/*.jar
-            !${{ steps.project.outputs.dir }}/build/libs/*-sources.jar
+          name: ${{ steps.jarname.outputs.full }}
+          path: ${{ steps.project.outputs.dir }}/dist/*.jar
           if-no-files-found: error
