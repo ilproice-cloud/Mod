@@ -28,13 +28,31 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Find mod project
+        shell: bash
+        run: |
+          if [ -f "build.gradle" ]; then
+            echo "BUILD_DIR=." >> "$GITHUB_ENV"
+          elif [ -f "realmforge-neoforge/build.gradle" ]; then
+            echo "BUILD_DIR=realmforge-neoforge" >> "$GITHUB_ENV"
+          else
+            echo "Searching for build.gradle..."
+            BUILD_FILE=$(find . -name build.gradle -not -path '*/build/*' | head -n 1)
+            if [ -z "$BUILD_FILE" ]; then
+              echo "ERROR: build.gradle not found!"
+              exit 1
+            fi
+            echo "BUILD_DIR=$(dirname "$BUILD_FILE")" >> "$GITHUB_ENV"
+          fi
+
       - name: Build RealmForge
-        working-directory: realmforge-neoforge
-        run: gradle build --no-daemon
+        run: |
+          cd "$BUILD_DIR"
+          gradle build --no-daemon
 
       - name: Upload Mod JAR
         uses: actions/upload-artifact@v4
         with:
           name: RealmForge-Mod
-          path: realmforge-neoforge/build/libs/*.jar
+          path: '**/build/libs/*.jar'
           if-no-files-found: error
