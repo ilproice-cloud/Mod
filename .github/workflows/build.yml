@@ -1,3 +1,4 @@
+
 name: Build RealmForge
 
 on:
@@ -34,32 +35,49 @@ jobs:
 
           if [ -z "$PROJECT" ]; then
             ZIP=$(find . -type f -name '*.zip' | head -n 1)
-
             if [ -z "$ZIP" ]; then
-              echo "No Gradle project or ZIP archive found."
+              echo "No project or ZIP found!"
               exit 1
             fi
 
             mkdir extracted
             unzip -q "$ZIP" -d extracted
-
             PROJECT=$(find extracted -type f -name build.gradle | head -n 1)
           fi
 
           if [ -z "$PROJECT" ]; then
-            echo "Could not find build.gradle."
+            echo "Gradle project not found!"
             exit 1
           fi
 
-          echo "Project found: $PROJECT"
           echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
+
+      - name: Fix NeoForge API compatibility
+        shell: bash
+        run: |
+          FILE="$PROJECT_DIR/src/main/java/com/realmforge/addon/client/KillerArmorClient.java"
+
+          if [ ! -f "$FILE" ]; then
+            echo "KillerArmorClient.java not found!"
+            exit 1
+          fi
+
+          sed -i \
+            's/net.neoforged.neoforge.client.event.RegisterClientExtensionsEvent/net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent/' \
+            "$FILE"
+
+          sed -i \
+            's/getEntityModelSet()/getEntityModels()/g' \
+            "$FILE"
+
+          echo "NeoForge API fixes applied."
 
       - name: Build mod
         run: |
           cd "$PROJECT_DIR"
           gradle build --no-daemon
 
-      - name: Upload mod
+      - name: Upload Mod JAR
         uses: actions/upload-artifact@v4
         with:
           name: RealmForge-Mod
