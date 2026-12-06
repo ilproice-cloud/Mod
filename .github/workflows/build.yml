@@ -1,70 +1,40 @@
-name: Build RealmForge
+
+name: Build RealmForge Mod
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.14.3
+          gradle-version: '8.10.2'
 
-      # Works in both layouts:
-      #  1) the project folder (settings.gradle) is committed directly, or
-      #  2) a project .zip is committed in the repo root (the newest one is used).
-      - name: Locate project
-        id: project
-        shell: bash
-        run: |
-          set -e
-          f=$(find . -name settings.gradle -not -path '*/project/*' -not -path '*/__MACOSX/*' -not -path './.git/*' | head -n 1)
-          if [ -z "$f" ]; then
-            best=""; bestt=-1
-            for z in *.zip; do
-              [ -e "$z" ] || continue
-              t=$(git log -1 --format=%ct -- "$z"); t=${t:-0}
-              echo "  $z (commit time $t)"
-              if [ "$t" -ge "$bestt" ]; then bestt=$t; best=$z; fi
-            done
-            [ -n "$best" ] || { echo "No settings.gradle and no .zip in the repo root"; ls -la; exit 1; }
-            echo "Using zip: $best"
-            rm -rf project && unzip -q -o "$best" -d project
-            f=$(find project -name settings.gradle -not -path '*/__MACOSX/*' | head -n 1)
-            [ -n "$f" ] || { echo "No settings.gradle inside $best"; find project -maxdepth 3; exit 1; }
-          fi
-          echo "dir=$(dirname "$f")" >> "$GITHUB_OUTPUT"
-          echo "Project dir: $(dirname "$f")"
+      - name: Build RealmForge
+        working-directory: realmforge-neoforge
+        run: gradle build --no-daemon
 
-      - name: Build
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle clean build --no-daemon --stacktrace
-
-      - name: Show built jars
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: ls -la build/libs
-
-      - uses: actions/upload-artifact@v4
+      - name: Upload Mod JAR
+        uses: actions/upload-artifact@v4
         with:
-          name: realmforge-jar
-          path: |
-            ${{ steps.project.outputs.dir }}/build/libs/*.jar
-            !${{ steps.project.outputs.dir }}/build/libs/*-sources.jar
+          name: RealmForge-Mod
+          path: realmforge-neoforge/build/libs/*.jar
           if-no-files-found: error
