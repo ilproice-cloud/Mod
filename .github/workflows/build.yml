@@ -1,9 +1,11 @@
 
-name: Build RealmForge
+name: Build NeoForge 1.21.1 Mod from ZIP
 
 on:
   push:
-  pull_request:
+    paths:
+      - '**.zip'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
@@ -14,72 +16,119 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 21
+      - name: Install Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.10.2'
 
-      - name: Locate and extract project
+      - name: Extract ZIP files and build mod projects
         shell: bash
         run: |
-          PROJECT=$(find . -type f -name build.gradle | head -n 1)
+          python3 <<'PY'
+          import os
+          import zipfile
+          import subprocess
+          from pathlib import Path
 
-          if [ -z "$PROJECT" ]; then
-            ZIP=$(find . -type f -name '*.zip' | head -n 1)
-            if [ -z "$ZIP" ]; then
-              echo "No project or ZIP found!"
-              exit 1
-            fi
+          repo = Path.cwd()
+          extract_root = repo / "_zip_sources"
+          extract_root.mkdir(exist_ok=True)
 
-            mkdir extracted
-            unzip -q "$ZIP" -d extracted
-            PROJECT=$(find extracted -type f -name build.gradle | head -n 1)
-          fi
+          ignored = {".git", ".gradle", "build", "node_modules",
+                     ".github", "_zip_sources"}
 
-          if [ -z "$PROJECT" ]; then
-            echo "Gradle project not found!"
-            exit 1
-          fi
+          # Find ZIP files already in the repository.
+          archives = []
+          for current, dirs, files in os.walk(repo):
+              dirs[:] = [d for d in dirs if d not in ignored]
+              for name in files:
+                  if name.lower().endswith(".zip"):
+                      archives.append(Path(current) / name)
 
-          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
+          # Extract every ZIP safely.
+          for archive in archives:
+              destination = extract_root / archive.stem
+              destination.mkdir(parents=True, exist_ok=True)
+              print(f"Extracting: {archive}")
 
-      - name: Fix NeoForge API compatibility
-        shell: bash
-        run: |
-          FILE="$PROJECT_DIR/src/main/java/com/realmforge/addon/client/KillerArmorClient.java"
+              with zipfile.ZipFile(archive) as z:
+                  for item in z.infolist():
+                      target = (destination / item.filename).resolve()
+                      if not target.is_relative_to(destination.resolve()):
+                          raise RuntimeError(
+                              f"Unsafe ZIP path: {item.filename}"
+                          )
+                      z.extract(item, destination)
 
-          if [ ! -f "$FILE" ]; then
-            echo "KillerArmorClient.java not found!"
-            exit 1
-          fi
+          # Find Gradle projects in the repository and extracted ZIPs.
+          search_roots = [repo] + [
+              p for p in extract_root.iterdir() if p.is_dir()
+          ]
 
-          sed -i \
-            's/net.neoforged.neoforge.client.event.RegisterClientExtensionsEvent/net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent/' \
-            "$FILE"
+          projects = set()
 
-          sed -i \
-            's/getEntityModelSet()/getEntityModels()/g' \
-            "$FILE"
+          for base in search_roots:
+              for current, dirs, files in os.walk(base):
+                  dirs[:] = [d for d in dirs if d not in ignored]
 
-          echo "NeoForge API fixes applied."
+                  if "build.gradle" not in files and \
+                     "build.gradle.kts" not in files:
+                      continue
 
-      - name: Build mod
-        run: |
-          cd "$PROJECT_DIR"
-          gradle build --no-daemon
+                  folder = Path(current)
+                  project = folder
 
-      - name: Upload Mod JAR
+                  # Use the nearest Gradle settings file as project root.
+                  for parent in [folder, *folder.parents]:
+                      if parent == repo.parent:
+                          break
+                      if (parent / "settings.gradle").exists() or \
+                         (parent / "settings.gradle.kts").exists():
+                          project = parent
+                          break
+
+                  projects.add(project.resolve())
+
+          if not projects:
+              raise SystemExit(
+                  "No Gradle project found. ZIPs must contain "
+                  "build.gradle or build.gradle.kts."
+              )
+
+          # Build every discovered project.
+          successful = 0
+
+          for project in sorted(projects):
+              print(f"\nBuilding project: {project}")
+
+              wrapper = project / "gradlew"
+
+              if wrapper.exists():
+                  wrapper.chmod(0o755)
+                  command = [str(wrapper), "--no-daemon", "clean", "build"]
+              else:
+                  command = ["gradle", "--no-daemon", "clean", "build"]
+
+              subprocess.run(command, cwd=project, check=True)
+              successful += 1
+
+          print(f"\nSuccessfully built {successful} Gradle project(s).")
+          PY
+
+      - name: Upload generated Minecraft mod JARs
         uses: actions/upload-artifact@v4
         with:
-          name: RealmForge-Mod
-          path: '**/build/libs/*.jar'
+          name: NeoForge-1.21.1-Mod-JARs
+          path: |
+            **/build/libs/*.jar
           if-no-files-found: error
+          retention-days: 30
